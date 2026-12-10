@@ -1,0 +1,82 @@
+require("dotenv").config();
+
+const path = require("node:path");
+const crypto = require("node:crypto");
+const express = require("express");
+const session = require("express-session");
+const { openDatabase } = require("./lib/db");
+const { FormbarClient } = require("./lib/formbar");
+const { Market } = require("./lib/market");
+const { createApiRouter } = require("./lib/routes");
+
+const port = Number(process.env.PORT) || 8000;
+const dbPath = process.env.DATABASE_PATH || "./data/fbay.db";
+
+async function main() {
+    const db = openDatabase(dbPath);
+    const formbar = new FormbarClient({
+        baseUrl: process.env.FORMBAR_URL || "http://localhost:420",
+        escrowApiKey: process.env.FBAY_ESCROW_API_KEY,
+        escrowEmail: process.env.FBAY_ESCROW_EMAIL,
+        escrowPassword: process.env.FBAY_ESCROW_PASSWORD,
+        escrowPin: process.env.FBAY_ESCROW_PIN,
+    });
+
+    console.log(`[fbay] Formbar: ${formbar.baseUrl}`);
+    // Without a working escrow account Fbay still starts, so people can sign in and browse,
+    // but nothing can be listed, bought or traded until one is configured.
+    let escrow = null;
+    try {
+        escrow = await formbar.init();
+        console.log(`[fbay] escrow account: ${escrow.displayName} (#${escrow.id})`);
+    } catch (err) {
+        console.warn(`[fbay] WARNING: escrow account not available (${err.message}). Selling and trading are switched off until the escrow account's sign-in and FBAY_ESCROW_PIN are set in .env for an account on ${formbar.baseUrl}.`);
+    }
+
+    const market = new Market({
+        db,
+        formbar,
+        taxPercent: process.env.FBAY_TAX_PERCENT ?? 10,
+        taxUserId: process.env.FBAY_TAX_USER_ID ?? 90,
+        paymentHours: process.env.FBAY_PAYMENT_HOURS ?? 24,
+    });
+    if (escrow) market.rememberUser(escrow.id, escrow.displayName);
+    if (escrow && market.taxPercent && market.taxUserId) {
+        try {
+            const taxUser = await formbar.getUser(formbar.escrowAuth, market.taxUserId);
+            market.rememberUser(taxUser.id, taxUser.displayName);
+            console.log(`[fbay] sales tax: ${market.taxPercent}% of every purchase goes to ${taxUser.displayName} (#${taxUser.id})`);
+        } catch (err) {
+            console.warn(`[fbay] WARNING: sales tax account #${market.taxUserId} could not be found on Formbar (${err.message}). Purchases will fail to pay the tax until it exists.`);
+        }
+    }
+
+    const app = express();
+    app.disable("x-powered-by");
+    app.set("trust proxy", 1);
+    app.use(express.json({ limit: "64kb" }));
+    app.use(
+        session({
+            name: "fbay.sid",
+            secret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex"),
+            resave: false,
+            saveUninitialized: false,
+            cookie: { httpOnly: true, sameSite: "lax", maxAge: 1000 * 60 * 60 * 12 },
+        })
+    );
+    app.use("/api", createApiRouter({ market, formbar }));
+    app.use(express.static(path.join(__dirname, "public"), { extensions: ["html"] }));
+    app.get("*", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
+
+    // Close finished auctions and retry stuck deliveries in the background.
+    setInterval(() => market.closeExpiredAuctions().catch((err) => console.error("[fbay] auction close failed", err)), 2000);
+    setInterval(() => market.processPayouts().catch((err) => console.error("[fbay] payouts failed", err)), 5000);
+    market.processPayouts();
+
+    app.listen(port, () => console.log(`[fbay] open http://localhost:${port}`));
+}
+
+main().catch((err) => {
+    console.error(`[fbay] failed to start: ${err.message}`);
+    process.exit(1);
+});

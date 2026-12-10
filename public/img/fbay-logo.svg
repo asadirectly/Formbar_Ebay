@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 10 420 200" role="img" aria-label="fbay">
+  <title>fbay</title>
+  <!-- Old-eBay style: heavy overlapping letters, darker where they cross. Four shades of purple. -->
+  <g font-family="'Arial Black', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="900" style="isolation:isolate" transform="scale(1.12 1)">
+    <text x="0" y="168" font-size="200" fill="#a64dff" style="mix-blend-mode:multiply">f</text>
+    <text x="62" y="178" font-size="200" fill="#4b0f8c" style="mix-blend-mode:multiply">b</text>
+    <text x="160" y="150" font-size="165" fill="#d9a6ff" style="mix-blend-mode:multiply">a</text>
+    <text x="222" y="132" font-size="205" fill="#7f3fd1" style="mix-blend-mode:multiply">y</text>
+  </g>
+</svg>
