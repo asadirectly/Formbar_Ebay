@@ -1,6 +1,7 @@
 // Fbay single-page app. Hash routes, Wii Shop look, sounds from sfx.js.
 import * as sfx from "./sfx.js";
-import { esc, fmt, pogs, timeLeft, ago, art, icon, avatar, feedbackBadge, toast, dialog, confirm, errorDialog, pinPad, progress, payloadText } from "./ui.js";
+import { getSettings, updateSettings } from "./settings.js";
+import { esc, fmt, pogs, timeLeft, ago, art, icon, avatar, feedbackBadge, toast, dialog, confirm, errorDialog, pinPad, progress, payloadText, pickImage } from "./ui.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $("#view");
@@ -10,7 +11,6 @@ const state = {
     user: null,
     digipogs: 0,
     unread: 0,
-    unreadMessages: 0,
     lastViewedListing: null,
     sell: null,
 };
@@ -59,7 +59,6 @@ async function refreshMe() {
     state.user = me.user;
     state.digipogs = me.digipogs || 0;
     state.unread = me.unread || 0;
-    state.unreadMessages = me.unreadMessages || 0;
     state.toPay = me.toPay || 0;
     renderChromeStatus();
 }
@@ -67,13 +66,9 @@ async function refreshMe() {
 function renderChromeStatus() {
     const signedIn = Boolean(state.user);
     $("#btn-notifications").classList.toggle("hidden", !signedIn);
-    $("#btn-messages").classList.toggle("hidden", !signedIn);
     const nb = $("#badge-notifications");
     nb.textContent = state.unread > 9 ? "9+" : state.unread;
     nb.classList.toggle("hidden", !state.unread);
-    const mb = $("#badge-messages");
-    mb.textContent = state.unreadMessages > 9 ? "9+" : state.unreadMessages;
-    mb.classList.toggle("hidden", !state.unreadMessages);
     $("#points").innerHTML = signedIn
         ? `<div class="amount">${fmt(state.digipogs)}</div><div class="label">Digipogs</div>`
         : "";
@@ -141,6 +136,42 @@ function requireLogin() {
 }
 
 /**
+ * The picture to show for a listing: its first photo, or the item's own picture.
+ * @param {Object} l - Listing.
+ * @returns {Object} Something art() can draw.
+ */
+function cover(l) {
+    return l.photos?.length ? { ...l.item, image: l.photos[0] } : l.item;
+}
+
+/**
+ * Let the user choose a picture, shrink it, and upload it.
+ * @param {{maxSize?: number, square?: boolean}} [opts]
+ * @returns {Promise<string|null>} The uploaded picture's URL, or null if cancelled.
+ */
+async function chooseAndUpload(opts) {
+    let image;
+    try {
+        image = await pickImage(opts);
+    } catch (err) {
+        await errorDialog(err.message, "Couldn't use that picture");
+        return null;
+    }
+    if (!image) return null;
+    const wait = progress("Uploading picture...", "This only takes a moment.");
+    try {
+        const { url } = await api("POST", "/uploads", { image });
+        await wait.finish();
+        sfx.play("select");
+        return url;
+    } catch (err) {
+        wait.close();
+        await errorDialog(err.message, "Couldn't upload that picture");
+        return null;
+    }
+}
+
+/**
  * One row in the Wii "Popular Titles" style list.
  * @param {Object} l - Listing.
  * @returns {string}
@@ -160,7 +191,7 @@ function listingCard(l) {
     if (l.status !== "active" && l.finalPrice != null && l.winner) price = `Sold for <b>${fmt(l.finalPrice)}</b>`;
 
     return `<a class="card hoverable listing-card" href="#/listing/${l.id}">
-        ${art(l.item, { qty: l.quantity })}
+        ${art(cover(l), { qty: l.quantity })}
         <div class="info">
             <div class="title">${esc(l.title)}</div>
             <div class="meta">
@@ -182,7 +213,7 @@ function listingCard(l) {
  */
 function miniCard(l) {
     const price = l.type === "trade" ? "Trade" : l.type === "auction" ? `${fmt(l.currentBid ?? l.startPrice)} · <span class="countdown" data-ends="${esc(l.endsAt)}">${timeLeft(l.endsAt)}</span>` : `${fmt(l.price)} Digipogs`;
-    return `<a class="card hoverable mini-card" href="#/listing/${l.id}">${art(l.item, { qty: l.quantity })}<div class="t">${esc(l.title)}</div><div class="p">${price}</div></a>`;
+    return `<a class="card hoverable mini-card" href="#/listing/${l.id}">${art(cover(l), { qty: l.quantity })}<div class="t">${esc(l.title)}</div><div class="p">${price}</div></a>`;
 }
 
 /* Screens */
@@ -200,7 +231,7 @@ async function renderHome() {
             <a class="btn home-tile" href="#/shop?type=trade"><span class="ico">${icon("swap", { size: 44 })}</span>Trades<small>Swap items</small></a>
             <a class="btn home-tile" href="#/sell"><span class="ico">${icon("tag", { size: 44 })}</span>Sell an Item<small>From your inventory</small></a>
             <a class="btn home-tile" href="#/my${state.toPay ? "/buying" : ""}" style="position:relative"><span class="ico">${icon("user", { size: 44 })}</span>My Fbay<small>${state.toPay ? `<b style="color:var(--bad)">${state.toPay} waiting for payment</b>` : "Selling, buying, deliveries"}</small>${state.toPay ? `<span class="badge">${state.toPay}</span>` : ""}</a>
-            <a class="btn home-tile" href="#/messages"><span class="ico">${icon("chat", { size: 44 })}</span>Messages<small>Talk to buyers & sellers</small></a>
+            <a class="btn home-tile" href="#/settings"><span class="ico">${icon("gear", { size: 44 })}</span>Settings<small>Dark mode, music, sound</small></a>
         </div>
         <div class="ending-strip" id="home-ending"></div>
         <div class="ending-strip" id="home-new"></div>
@@ -242,7 +273,10 @@ async function renderShop(params) {
             <div class="tabs">${Object.entries({ "": "All", sale: "Buy It Now", auction: "Auctions", trade: "Trades" })
                 .map(([k, v]) => `<button class="tab${k === type ? " active" : ""}" data-type="${k}">${v}</button>`)
                 .join("")}</div>
-            <input class="field search" id="search" placeholder="Search Fbay..." value="${esc(search)}">
+            <form class="search-box" id="search-form" role="search">
+                <input class="field search" id="search" type="search" placeholder="Search Fbay..." value="${esc(search)}" aria-label="Search Fbay">
+                <button class="btn search-btn" type="submit" data-sfx="select">${icon("search", { size: 22 })}<span>Search</span></button>
+            </form>
             <select class="field" id="category"><option value="">All categories</option>${Object.entries(CATEGORY_LABELS)
                 .map(([k, v]) => `<option value="${k}"${k === category ? " selected" : ""}>${v}</option>`)
                 .join("")}</select>
@@ -254,7 +288,9 @@ async function renderShop(params) {
             <div class="listing-list">${
                 data.listings.length
                     ? data.listings.map(listingCard).join("")
-                    : `<div class="empty"><span class="ico">${icon("search", { size: 44 })}</span>Nothing here yet.<br><a class="btn" style="margin-top:14px" href="#/sell">Sell something</a></div>`
+                    : search
+                      ? `<div class="empty"><span class="ico">${icon("search", { size: 44 })}</span>No listings match “${esc(search)}”.<br><button class="btn" style="margin-top:14px" id="clear-search">Clear search</button></div>`
+                      : `<div class="empty"><span class="ico">${icon("search", { size: 44 })}</span>Nothing here yet.<br><a class="btn" style="margin-top:14px" href="#/sell">Sell something</a></div>`
             }</div>
             <div class="list-rail">
                 <button class="arrow-btn" id="rail-up" data-sfx="pageShort" aria-label="Previous page" ${data.page <= 1 ? "disabled" : ""}></button>
@@ -264,7 +300,11 @@ async function renderShop(params) {
         </div>`;
 
     view.querySelectorAll(".tab").forEach((b) => (b.onclick = () => go({ type: b.dataset.type, sort: b.dataset.type === "auction" ? "ending" : sort === "ending" ? "popular" : sort })));
-    $("#search").onkeydown = (e) => e.key === "Enter" && go({ search: e.target.value.trim() });
+    $("#search-form").onsubmit = (e) => {
+        e.preventDefault();
+        go({ search: $("#search").value.trim() });
+    };
+    $("#clear-search") && ($("#clear-search").onclick = () => go({ search: "" }));
     $("#category").onchange = (e) => go({ category: e.target.value });
     $("#sort").onchange = (e) => go({ sort: e.target.value });
     const toPage = (p) => go({ page: p });
@@ -389,23 +429,20 @@ async function renderListing(id) {
             <input class="field" id="fb-comment" placeholder="Say something about the deal (optional)" style="width:100%;margin-top:10px" maxlength="200"></div>`
         : "";
 
-    const messagePanel =
-        me && !l.isSeller
-            ? `<div class="panel"><h3>Message ${esc(l.seller.displayName)}</h3>
-            <div class="row" style="margin-bottom:10px">${["Is this still available?", "Would you take less?", "Can you tell me more about it?"]
-                .map((q) => `<button class="chip clickable" data-quick="${esc(q)}">${esc(q)}</button>`)
-                .join("")}</div>
-            <div class="row"><input class="field" id="msg-body" placeholder="Write a message..." style="flex:1" maxlength="1000"><button class="btn primary" id="msg-send">Send</button></div>
-            <p class="muted" style="margin-bottom:0"><a href="#/messages/${l.id}/${l.seller.id}">See the whole conversation</a></p></div>`
-            : l.isSeller
-              ? `<div class="panel"><h3>Messages</h3><a class="btn" href="#/messages">Open your inbox</a></div>`
-              : "";
-
     view.innerHTML = `<div class="detail">
         <div class="stack">
-            ${art(l.item, { big: true, qty: l.quantity })}
+            <div class="gallery">
+                <div id="gallery-main">${art(cover(l), { big: true, qty: l.quantity })}</div>
+                ${
+                    l.photos.length > 1
+                        ? `<div class="gallery-thumbs">${l.photos
+                              .map((url, i) => `<button class="gallery-thumb${i === 0 ? " active" : ""}" data-photo="${i}" aria-label="Photo ${i + 1}"><img src="${esc(url)}" alt=""></button>`)
+                              .join("")}</div>`
+                        : ""
+                }
+            </div>
             <div class="panel seller-line">
-                <div class="row">${avatar(l.seller.displayName)}<div><div class="muted" style="font-size:13px">Seller</div><a href="#/user/${l.seller.id}">${esc(l.seller.displayName)}</a> ${feedbackBadge(l.seller.feedback)}</div></div>
+                <div class="row">${avatar(l.seller.displayName, { url: l.seller.avatar })}<div><div class="muted" style="font-size:13px">Seller</div><a href="#/user/${l.seller.id}">${esc(l.seller.displayName)}</a> ${feedbackBadge(l.seller.feedback)}</div></div>
             </div>
             <div class="muted" style="font-size:14px">${l.views} view${l.views === 1 ? "" : "s"} · ${l.watchers} watching · Listed ${ago(l.createdAt)} · ${esc(CATEGORY_LABELS[l.category] || l.category)}</div>
         </div>
@@ -421,7 +458,6 @@ async function renderListing(id) {
             </div>
             ${bidsPanel}
             ${feedbackPanel}
-            ${messagePanel}
         </div>
     </div>`;
 
@@ -431,6 +467,14 @@ async function renderListing(id) {
             sfx.play(l.watching ? "close" : "reverb");
             renderListing(id);
         });
+    view.querySelectorAll("[data-photo]").forEach(
+        (b) =>
+            (b.onclick = () => {
+                const i = Number(b.dataset.photo);
+                $("#gallery-main").innerHTML = art({ ...l.item, image: l.photos[i] }, { big: true, qty: l.quantity });
+                view.querySelectorAll("[data-photo]").forEach((x) => x.classList.toggle("active", x === b));
+            })
+    );
     $("#buy-btn") && ($("#buy-btn").onclick = () => buyFlow(l));
     $("#pay-btn") && ($("#pay-btn").onclick = () => payFlow(l));
     $("#unpaid-btn") &&
@@ -460,22 +504,6 @@ async function renderListing(id) {
             (b.onclick = () =>
                 run(() => api("POST", `/listings/${l.id}/feedback`, { rating: Number(b.dataset.rate), comment: $("#fb-comment").value }), "Thanks for your feedback!", "reverb"))
     );
-    view.querySelectorAll("[data-quick]").forEach((b) => (b.onclick = () => ($("#msg-body").value = b.dataset.quick)));
-    const send = async () => {
-        const body = $("#msg-body").value.trim();
-        if (!body) return;
-        try {
-            await api("POST", `/listings/${l.id}/messages`, { body });
-            $("#msg-body").value = "";
-            toast("Message sent", `${l.seller.displayName} will see it in their inbox.`, { sound: false });
-            sfx.play("reverb");
-        } catch (err) {
-            errorDialog(err.message);
-        }
-    };
-    $("#msg-send") && ($("#msg-send").onclick = send);
-    $("#msg-body") && ($("#msg-body").onkeydown = (e) => e.key === "Enter" && send());
-
     async function run(fn, okText, sound = "reverb") {
         try {
             await fn();
@@ -501,7 +529,7 @@ async function buyFlow(l) {
     if (!requireLogin()) return;
     const result = await secureAction({
         confirmTitle: "Is this OK?",
-        confirmBody: `${art(l.item, { qty: l.quantity })}<p>Buy <b>${esc(l.title)}</b> for <b>${pogs(l.price)}</b>?</p>${paymentBreakdown(l.price, l.tax, l.seller.displayName)}`,
+        confirmBody: `${art(cover(l), { qty: l.quantity })}<p>Buy <b>${esc(l.title)}</b> for <b>${pogs(l.price)}</b>?</p>${paymentBreakdown(l.price, l.tax, l.seller.displayName)}`,
         pinText: `Pay ${pogs(l.price)}.`,
         waitTitle: "Purchasing...",
         run: (pin) => api("POST", `/listings/${l.id}/buy`, { pin }),
@@ -529,7 +557,7 @@ function paymentBreakdown(price, tax, sellerName) {
 async function payFlow(l) {
     const result = await secureAction({
         confirmTitle: "Pay for your item?",
-        confirmBody: `${art(l.item, { qty: l.quantity })}<p>Pay <b>${pogs(l.finalPrice)}</b> for <b>${esc(l.title)}</b>?</p>${paymentBreakdown(l.finalPrice, l.tax || 0, l.seller.displayName)}`,
+        confirmBody: `${art(cover(l), { qty: l.quantity })}<p>Pay <b>${pogs(l.finalPrice)}</b> for <b>${esc(l.title)}</b>?</p>${paymentBreakdown(l.finalPrice, l.tax || 0, l.seller.displayName)}`,
         pinText: `Pay ${pogs(l.finalPrice)}.`,
         waitTitle: "Paying...",
         run: (pin) => api("POST", `/listings/${l.id}/pay`, { pin }),
@@ -741,7 +769,36 @@ async function renderSell() {
                 .join("")}</select></label>
             ${typeFields[s.type]}
             <label class="full">Description<textarea class="field" name="description" maxlength="2000" placeholder="Tell buyers about it"></textarea></label>
+            <div class="full"><div class="photos-label">Photos <span class="muted">(up to 4, optional; the first one is the cover)</span></div><div class="photo-strip" id="photo-strip"></div></div>
         </form>`;
+        s.photos ??= [];
+        const renderPhotoStrip = () => {
+            $("#photo-strip").innerHTML =
+                s.photos
+                    .map(
+                        (url, i) => `<div class="photo-slot"><img src="${esc(url)}" alt="Photo ${i + 1}">${i === 0 ? `<span class="cover-tag">Cover</span>` : ""}
+                        <button type="button" class="photo-remove" data-remove="${i}" aria-label="Remove photo ${i + 1}">${icon("close", { size: 16 })}</button></div>`
+                    )
+                    .join("") +
+                (s.photos.length < 4
+                    ? `<button type="button" class="btn photo-add" id="photo-add">${icon("picture", { size: 30 })}<span>Add photo</span></button>`
+                    : "");
+            $("#photo-add") &&
+                ($("#photo-add").onclick = async () => {
+                    const url = await chooseAndUpload({ maxSize: 1280 });
+                    if (url && s.photos.length < 4) s.photos.push(url);
+                    renderPhotoStrip();
+                });
+            view.querySelectorAll("[data-remove]").forEach(
+                (b) =>
+                    (b.onclick = () => {
+                        s.photos.splice(Number(b.dataset.remove), 1);
+                        sfx.play("close");
+                        renderPhotoStrip();
+                    })
+            );
+        };
+        renderPhotoStrip();
         $("#sell-next").onclick = async () => {
             const f = Object.fromEntries(new FormData($("#sell-form")));
             const input = { ...f, type: s.type, itemId: it.id, acceptOffers: Boolean(f.acceptOffers) };
@@ -754,11 +811,11 @@ async function renderSell() {
                       : `for trade (wants: <b>${esc(f.tradeWants)}</b>)`;
             const result = await secureAction({
                 confirmTitle: "List this item?",
-                confirmBody: `${art(it, { qty: Number(f.quantity) })}<p>List <b>${esc(title)}</b> ${terms}?</p>
+                confirmBody: `${art(s.photos.length ? { ...it, image: s.photos[0] } : it, { qty: Number(f.quantity) })}<p>List <b>${esc(title)}</b> ${terms}?</p>
                     <p class="muted">The item moves from your Formbar inventory to Fbay, which holds it until it sells. End the listing any time${s.type === "auction" ? " before the first bid" : ""} to get it back.</p>`,
                 pinText: "Send your item to Fbay.",
                 waitTitle: "Sending your item to Fbay...",
-                run: (pin) => api("POST", "/listings", { ...input, pin }),
+                run: (pin) => api("POST", "/listings", { ...input, photos: s.photos, pin }),
                 doneTitle: "Your item is listed!",
                 doneText: `<b>${esc(title)}</b> is now on Fbay.`,
             });
@@ -809,7 +866,7 @@ async function renderMy(tab = "selling") {
             : `<div class="empty">No deliveries yet.</div>`;
     } else if (tab === "feedback") {
         const p = data.profile;
-        body = `<div class="panel"><div class="row">${avatar(p.displayName)}<div><h2 style="margin:0">${esc(p.displayName)} ${feedbackBadge(p.summary)}</h2>
+        body = `<div class="panel"><div class="row">${avatar(p.displayName, { url: p.avatar })}<div><h2 style="margin:0">${esc(p.displayName)} ${feedbackBadge(p.summary)}</h2>
             <div class="muted">${p.summary.positive} positive · ${p.summary.neutral} neutral · ${p.summary.negative} negative · ${p.itemsSold} sold</div></div></div></div>
             ${data.feedbackToLeave.length ? `<div class="section-title">Leave feedback</div><div class="row">${data.feedbackToLeave.map((f) => `<a class="chip clickable" href="#/listing/${f.id}">${esc(f.title)}</a>`).join("")}</div>` : ""}
             <div class="section-title">Feedback about you</div>${feedbackList(p.feedback)}`;
@@ -872,61 +929,97 @@ function feedbackList(list) {
         .join("")}</table>`;
 }
 
-/* Messages */
-
-async function renderMessages() {
-    if (!requireLogin()) return;
-    chrome({ title: "Messages", back: "#/" });
-    const { threads } = await api("GET", "/messages");
-    view.innerHTML = threads.length
-        ? `<div class="threads">${threads
-              .map(
-                  (t) => `<a class="card hoverable thread-row" href="#/messages/${t.listing.id}/${t.other.id}">
-            ${art({ name: t.listing.itemName, image: t.listing.image })}
-            <div style="min-width:0"><b>${esc(t.other.displayName)}</b> <span class="muted">· ${esc(t.listing.title)}</span>
-                <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.last.fromMe ? "You: " : ""}${esc(t.last.body)}</div></div>
-            <div class="row">${t.unread ? `<span class="badge" style="position:static">${t.unread}</span>` : ""}<span class="muted" style="font-size:13px">${ago(t.last.createdAt)}</span></div>
-        </a>`
-              )
-              .join("")}</div>`
-        : `<div class="empty"><span class="ico">${icon("chat", { size: 44 })}</span>No messages yet.<br>Message a seller from any listing.</div>`;
+async function renderUser(id) {
+    const [p, listings] = await Promise.all([api("GET", `/users/${id}`), api("GET", `/listings?sellerId=${id}&pageSize=50&sort=newest`)]);
+    chrome({ title: p.displayName, back: () => history.back() });
+    view.innerHTML = `<div class="panel"><div class="row">${avatar(p.displayName, { url: p.avatar })}<div><h2 style="margin:0">${esc(p.displayName)} ${feedbackBadge(p.summary)}</h2>
+        <div class="muted">${p.summary.positive} positive · ${p.summary.neutral} neutral · ${p.summary.negative} negative · ${p.itemsSold} sold · ${p.activeListings} for sale</div></div></div></div>
+        <div class="section-title">For sale</div>${listings.listings.length ? `<div class="listing-list">${listings.listings.map(listingCard).join("")}</div>` : `<div class="empty">Nothing for sale right now.</div>`}
+        <div class="section-title">Feedback</div>${feedbackList(p.feedback)}`;
 }
 
-async function renderThread(listingId, otherId) {
-    if (!requireLogin()) return;
-    const [{ messages }, listing, other] = await Promise.all([api("GET", `/messages/${listingId}/${otherId}`), api("GET", `/listings/${listingId}`), api("GET", `/users/${otherId}`)]);
-    chrome({ title: other.displayName, back: "#/messages", right: `<a class="btn" href="#/listing/${listing.id}">View Listing</a>` });
-    view.innerHTML = `<div class="panel"><div class="row">${art(listing.item)}<div><b>${esc(listing.title)}</b><div class="muted">${TYPE_LABELS[listing.type]} · ${esc(listing.status)}</div></div></div></div>
-        <div class="panel"><div class="chat" id="chat">${
-            messages.map((m) => `<div class="bubble${m.fromMe ? " me" : ""}">${esc(m.body)}<time>${ago(m.createdAt)}</time></div>`).join("") || `<p class="muted">Say hi!</p>`
-        }</div>
-        <div class="row" style="margin-top:12px"><input class="field" id="chat-input" placeholder="Write a message..." style="flex:1" maxlength="1000"><button class="btn primary" id="chat-send">Send</button></div></div>`;
-    const chat = $("#chat");
-    chat.scrollTop = chat.scrollHeight;
-    const send = async () => {
-        const body = $("#chat-input").value.trim();
-        if (!body) return;
+async function renderSettings() {
+    chrome({ title: "Settings", back: () => (history.length > 1 ? history.back() : (location.hash = "#/")) });
+    const s = getSettings();
+    const themes = [
+        ["light", "Light"],
+        ["dark", "Dark"],
+        ["system", "Match my device"],
+    ];
+    view.innerHTML = `<div class="settings">
+        <div class="panel"><h3>Appearance</h3>
+            <div class="setting-row">
+                <div><b>Theme</b><div class="muted">Dark mode is easier on the eyes at night.</div></div>
+                <div class="tabs">${themes.map(([v, label]) => `<button class="tab${s.theme === v ? " active" : ""}" data-theme-choice="${v}">${label}</button>`).join("")}</div>
+            </div>
+        </div>
+        <div class="panel"><h3>Sound</h3>
+            <div class="setting-row">
+                <div><b>Music</b><div class="muted">Background music while you shop.</div></div>
+                <label class="switch"><input type="checkbox" id="set-music" ${s.music ? "checked" : ""}><span></span></label>
+            </div>
+            <div class="setting-row">
+                <div><b>Music volume</b></div>
+                <input class="slider" type="range" id="set-music-volume" min="0" max="100" step="5" value="${s.musicVolume}" aria-label="Music volume">
+            </div>
+            <div class="setting-row">
+                <div><b>Sound effects</b><div class="muted">Clicks, beeps and jingles.</div></div>
+                <label class="switch"><input type="checkbox" id="set-sfx" ${s.sfx ? "checked" : ""}><span></span></label>
+            </div>
+            <div class="setting-row">
+                <div><b>Sound effects volume</b></div>
+                <input class="slider" type="range" id="set-sfx-volume" min="0" max="100" step="5" value="${s.sfxVolume}" aria-label="Sound effects volume">
+            </div>
+            <p class="muted" style="margin-bottom:0">The speaker button at the top mutes everything at once.</p>
+        </div>
+        ${
+            state.user
+                ? `<div class="panel"><h3>Account</h3>
+                    <div class="setting-row">
+                        <div class="row">${avatar(state.user.displayName, { large: true, url: state.user.avatar })}
+                            <div><b>Profile picture</b><div class="muted">Shown next to your name on your listings and offers.</div></div></div>
+                        <div class="row">
+                            <button class="btn" id="avatar-choose">${icon("picture", { size: 22 })} Choose picture</button>
+                            ${state.user.avatar ? `<button class="btn danger" id="avatar-remove">Remove</button>` : ""}
+                        </div>
+                    </div>
+                    <div class="setting-row"><div>Signed in as <b>${esc(state.user.displayName)}</b></div><button class="btn danger" id="settings-signout">Sign Out</button></div>
+                </div>`
+                : ""
+        }
+    </div>`;
+    view.querySelectorAll("[data-theme-choice]").forEach(
+        (b) =>
+            (b.onclick = () => {
+                updateSettings({ theme: b.dataset.themeChoice });
+                view.querySelectorAll("[data-theme-choice]").forEach((x) => x.classList.toggle("active", x === b));
+            })
+    );
+    $("#set-music").onchange = (e) => updateSettings({ music: e.target.checked });
+    $("#set-sfx").onchange = (e) => {
+        updateSettings({ sfx: e.target.checked });
+        sfx.play("click");
+    };
+    $("#set-music-volume").oninput = (e) => updateSettings({ musicVolume: Number(e.target.value) });
+    $("#set-sfx-volume").oninput = (e) => updateSettings({ sfxVolume: Number(e.target.value) });
+    $("#set-sfx-volume").onchange = () => sfx.play("select");
+    $("#settings-signout") && ($("#settings-signout").onclick = signOut);
+    const saveAvatar = async (url) => {
         try {
-            await api("POST", `/listings/${listingId}/messages`, { body, toId: otherId });
-            sfx.play("reverb");
-            renderThread(listingId, otherId);
+            await api("POST", "/me/avatar", { url });
+            state.user.avatar = url;
+            toast("Profile picture", url ? "Your new picture is saved." : "Your picture was removed.", { sound: false });
+            renderSettings();
         } catch (err) {
             errorDialog(err.message);
         }
     };
-    $("#chat-send").onclick = send;
-    $("#chat-input").onkeydown = (e) => e.key === "Enter" && send();
-    $("#chat-input").focus();
-    refreshMe().catch(() => {});
-}
-
-async function renderUser(id) {
-    const [p, listings] = await Promise.all([api("GET", `/users/${id}`), api("GET", `/listings?sellerId=${id}&pageSize=50&sort=newest`)]);
-    chrome({ title: p.displayName, back: () => history.back() });
-    view.innerHTML = `<div class="panel"><div class="row">${avatar(p.displayName)}<div><h2 style="margin:0">${esc(p.displayName)} ${feedbackBadge(p.summary)}</h2>
-        <div class="muted">${p.summary.positive} positive · ${p.summary.neutral} neutral · ${p.summary.negative} negative · ${p.itemsSold} sold · ${p.activeListings} for sale</div></div></div></div>
-        <div class="section-title">For sale</div>${listings.listings.length ? `<div class="listing-list">${listings.listings.map(listingCard).join("")}</div>` : `<div class="empty">Nothing for sale right now.</div>`}
-        <div class="section-title">Feedback</div>${feedbackList(p.feedback)}`;
+    $("#avatar-choose") &&
+        ($("#avatar-choose").onclick = async () => {
+            const url = await chooseAndUpload({ maxSize: 256, square: true });
+            if (url) saveAvatar(url);
+        });
+    $("#avatar-remove") && ($("#avatar-remove").onclick = () => saveAvatar(null));
 }
 
 async function renderLogin(params) {
@@ -980,7 +1073,8 @@ async function render() {
     const params = new URLSearchParams(query);
     const parts = path.split("/").filter(Boolean);
     $("#drawer").classList.add("hidden");
-    const publicRoutes = ["", "shop", "listing", "user", "login"];
+    sfx.setMusicTrack(trackForHash());
+    const publicRoutes = ["", "shop", "listing", "user", "login", "settings"];
     if (!state.user && !publicRoutes.includes(parts[0] || "")) return requireLogin();
     try {
         if (!parts.length) await renderHome();
@@ -988,10 +1082,9 @@ async function render() {
         else if (parts[0] === "listing") await renderListing(Number(parts[1]));
         else if (parts[0] === "sell") await renderSell();
         else if (parts[0] === "my") await renderMy(parts[1]);
-        else if (parts[0] === "messages" && parts[2]) await renderThread(Number(parts[1]), Number(parts[2]));
-        else if (parts[0] === "messages") await renderMessages();
         else if (parts[0] === "user") await renderUser(Number(parts[1]));
         else if (parts[0] === "login") await renderLogin(params);
+        else if (parts[0] === "settings") await renderSettings();
         else location.hash = "#/";
     } catch (err) {
         if (err.status === 401) {
@@ -1028,11 +1121,6 @@ function connectStream() {
             state.unread += 1;
             renderChromeStatus();
             toast("Fbay", msg.text);
-        } else if (msg.type === "message") {
-            state.unreadMessages += 1;
-            renderChromeStatus();
-            if (location.hash === `#/messages/${msg.listingId}/${msg.fromId}`) scheduleRefresh();
-            else toast(`Message from ${msg.from}`, msg.text);
         } else if (msg.type === "balance") {
             refreshMe().catch(() => {});
         } else if (msg.type === "listing") {
@@ -1069,7 +1157,8 @@ $("#btn-sound").onclick = () => {
     sfx.play("click");
 };
 
-$("#btn-messages").onclick = () => (location.hash = "#/messages");
+$("#btn-settings").innerHTML = icon("gear", { size: 30 });
+$("#btn-settings").onclick = () => (location.hash = "#/settings");
 
 $("#btn-notifications").onclick = async () => {
     const drawer = $("#drawer");
@@ -1114,35 +1203,163 @@ $("#btn-help").onclick = () =>
 
 /* Boot */
 
+const LOADING_MIN_MS = 5000;
+
+const LOADING_TIPS = [
+    "Bids cost nothing until you win. If someone outbids you, nothing is charged.",
+    "Your PIN only goes to Formbar when you approve a payment, and is never saved.",
+    "Tap Watch on a listing to keep an eye on it from My Fbay.",
+    "Bids in the last 30 seconds of an auction add 30 more seconds.",
+    "Turn on dark mode in Settings.",
+    "Listed items are held safely by Fbay until they sell.",
+    "Sellers can accept or decline your offers, and you can withdraw one while it is waiting.",
+    "Auction winners have a day to pay for what they won.",
+    "Leave feedback after a sale so others know who to trust.",
+    "Trade offers can include items and digipogs together.",
+    "My Fbay, Deliveries shows everything Fbay has sent you.",
+    "Sellers who take offers show \"or Best Offer\" on their listings.",
+];
+
+/**
+ * Which music track belongs to the current screen.
+ * @param {string} [hash]
+ * @returns {"login"|"listing"|"shopping"}
+ */
+function trackForHash(hash = location.hash) {
+    const page = (hash || "#/").slice(2).split(/[/?]/)[0];
+    return page === "login" ? "login" : page === "sell" ? "listing" : "shopping";
+}
+
+/**
+ * The loading screen: real steps with a status line, a bar and a percentage that follow what has
+ * actually loaded, and tips that change every few seconds. It never finishes in under
+ * LOADING_MIN_MS, and fades away once everything is loaded.
+ */
+const loader = {
+    startedAt: 0,
+    total: 0,
+    done: 0,
+    shown: 0,
+    finished: false,
+    tipTimer: 0,
+    tipIndex: Math.floor(Math.random() * LOADING_TIPS.length),
+
+    start() {
+        this.startedAt = performance.now();
+        this.showTip();
+        this.tipTimer = setInterval(() => {
+            this.tipIndex = (this.tipIndex + 1) % LOADING_TIPS.length;
+            this.showTip();
+        }, 3500);
+        const tick = () => {
+            if (!$("#splash")) return;
+            // The bar never runs ahead of the real work, and never finishes before LOADING_MIN_MS.
+            const real = this.total ? this.done / this.total : 0;
+            const timeCap = Math.min(1, (performance.now() - this.startedAt) / LOADING_MIN_MS);
+            const target = this.finished ? Math.min(1, timeCap) : Math.min(real, timeCap, 0.99);
+            this.shown += (target - this.shown) * 0.12;
+            if (target - this.shown < 0.002) this.shown = target;
+            $("#splash .loading-bar div").style.width = `${(this.shown * 100).toFixed(1)}%`;
+            $("#splash-percent").textContent = `${Math.floor(this.shown * 100)}%`;
+            if (this.finished && this.shown >= 1) return this.hide();
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    },
+
+    showTip() {
+        const el = $("#splash-tip");
+        if (!el) return;
+        el.classList.add("swap");
+        setTimeout(() => {
+            el.textContent = LOADING_TIPS[this.tipIndex];
+            el.classList.remove("swap");
+        }, 250);
+    },
+
+    /** @param {string} text */
+    status(text) {
+        const el = $("#splash .loading-text");
+        if (el) el.textContent = text;
+    },
+
+    /**
+     * Run one loading step and count it toward the bar.
+     * @template T
+     * @param {string} text - Status line while it runs.
+     * @param {() => Promise<T>} fn
+     * @param {number} [weight]
+     * @returns {Promise<T>}
+     */
+    async step(text, fn, weight = 1) {
+        this.status(text);
+        try {
+            return await fn();
+        } finally {
+            this.done += weight;
+        }
+    },
+
+    /**
+     * Fetch files so they are in the browser cache, counting each one toward the bar.
+     * Failures are ignored: a missing sound should never block the shop.
+     * @param {string} text
+     * @param {string[]} urls
+     * @returns {Promise<void>}
+     */
+    async files(text, urls) {
+        this.status(text);
+        await Promise.all(
+            urls.map((url) =>
+                fetch(url)
+                    .then((res) => res.blob())
+                    .catch(() => null)
+                    .finally(() => (this.done += 1))
+            )
+        );
+    },
+
+    finish() {
+        this.status("Ready!");
+        this.done = this.total;
+        this.finished = true;
+    },
+
+    hide() {
+        clearInterval(this.tipTimer);
+        const splash = $("#splash");
+        if (!splash) return;
+        splash.classList.add("done");
+        setTimeout(() => splash.remove(), 900);
+    },
+};
+
 async function boot() {
+    const sounds = sfx.soundFiles();
+    // config + sign-in + shop count 4 each; every sound file 1; the first music track 8.
+    loader.total = 4 + 4 + sounds.length + 8 + 4;
+    loader.start();
     sfx.attachGlobalSounds();
-    state.config = await api("GET", "/config");
-    await refreshMe().catch(() => {});
-    connectStream();
-    const splash = $("#splash");
-    const start = () => {
-        sfx.unlock();
-        sfx.play("start");
-        splash.style.opacity = "0";
-        setTimeout(() => splash.remove(), 600);
-        sessionStorage.setItem("fbay.started", "1");
-        if (state.user) setTimeout(() => sfx.play("welcome"), 1200);
-    };
-    if (sessionStorage.getItem("fbay.started")) {
-        splash.remove();
-        // Audio still needs a gesture after a reload; unlock on the first click.
-        document.addEventListener("pointerdown", () => sfx.unlock(), { once: true, capture: true });
-    } else {
-        splash.addEventListener("click", start, { once: true });
-        document.addEventListener("keydown", function onKey(e) {
-            if (!splash.isConnected) return document.removeEventListener("keydown", onKey);
-            if (e.key === "Enter" || e.key === " ") start();
-        });
+    // Browsers only allow audio after the first click or key press; music starts then.
+    const unlockAudio = () => sfx.unlock();
+    document.addEventListener("pointerdown", unlockAudio, { once: true, capture: true });
+    document.addEventListener("keydown", unlockAudio, { once: true, capture: true });
+    try {
+        state.config = await loader.step("Connecting to Fbay...", () => api("GET", "/config"), 4);
+        await loader.step("Checking your sign-in...", () => refreshMe().catch(() => {}), 4);
+        connectStream();
+        if (!state.user && !location.hash.startsWith("#/login") && !location.hash.startsWith("#/shop") && !location.hash.startsWith("#/listing")) {
+            location.hash = "#/login";
+        }
+        await loader.files("Loading sounds...", sounds);
+        await loader.step("Loading music...", () => fetch(sfx.musicFile(trackForHash())).then((r) => r.blob()).catch(() => null), 8);
+        await loader.step("Loading the shop...", () => render(), 4);
+    } catch (err) {
+        loader.status("Couldn't reach Fbay.");
+        console.error(err);
+    } finally {
+        loader.finish();
     }
-    if (!state.user && !location.hash.startsWith("#/login") && !location.hash.startsWith("#/shop") && !location.hash.startsWith("#/listing")) {
-        location.hash = "#/login";
-    }
-    render();
 }
 
 boot();

@@ -5,7 +5,10 @@ Fbay (Formbar-bay) is a marketplace for [Formbar](https://github.com/csmith1188/
 - **Buy It Now**: fixed price, optionally "or Best Offer".
 - **Auctions**: starting bid, bid increment, optional Buy It Now, anti-sniping (bids in the last 30 seconds add 30 seconds).
 - **Trades**: say what you want; people offer items from their inventory, digipogs, or both.
-- **Marketplace extras**: messages about a listing ("Is this still available?"), watchlist, seller profiles with eBay-style feedback, notifications, live updates.
+- **Offers**: buyers make offers, sellers accept or decline them, buyers can withdraw while they wait.
+- **Photos**: up to 4 per listing, plus a profile picture. Pictures are shrunk in the browser, checked on the server (real JPEG, PNG or WebP only), kept in `data/uploads/`, and unused uploads are deleted after a day.
+- **Extras**: watchlist, search, seller profiles with eBay-style feedback, notifications, live updates.
+- **Settings**: light, dark or match-your-device theme; music and sound effects on/off with volume.
 
 ## How money and items move
 
@@ -38,7 +41,7 @@ Users sign in with their normal Formbar email and password. Fbay passes them to 
 npm test
 ```
 
-The tests drive the marketplace against a fake Formbar (`test/fake-formbar.js`, used only by the tests) and check every balance and inventory: buying, sales tax, auctions and unpaid sales, offers, trades, cancellation, and two buyers racing for one item.
+The tests drive the marketplace against a fake Formbar (`test/fake-formbar.js`, used only by the tests) and check every balance and inventory: buying, sales tax, auctions and unpaid sales, offers, trades, cancellation, and two buyers racing for one item. `test/uploads.test.js` checks that only real pictures are accepted, size limits, ownership, and clean-up.
 
 | Path | What it is |
 |---|---|
@@ -47,8 +50,9 @@ The tests drive the marketplace against a fake Formbar (`test/fake-formbar.js`, 
 | `lib/formbar.js` | Formbar RC API client (`/auth/login`, `/auth/refresh`, `/user`, `/exchanges`, `/user/:id/pin/verify`) |
 | `test/fake-formbar.js` | Fake Formbar used only by the tests |
 | `lib/routes.js` | JSON API and the live-update stream |
+| `lib/uploads.js` | Picture uploads for listing photos and profile pictures |
 | `public/` | Wii Shop style single-page app, Fbay logo, sound effects |
 
 ### Sound effects
 
-The Wii sound pack lives in `public/sounds`. `public/js/sfx.js` maps it to the UI: hover and click blips, page flips, open and close for dialogs, keyboard clicks on the PIN pad, the start jingle on the splash screen, and the "copy finished" jingle after a purchase. Everything plays at 20% volume (`MASTER_VOLUME`). The shopping music (`public/music/shopping.mp3`) loops quietly in the background after the splash screen and pauses when the tab is hidden. The speaker button mutes all of it.
+The Wii sound pack lives in `public/sounds`. `public/js/sfx.js` maps it to the UI: hover and click blips, page flips, open and close for dialogs, keyboard clicks on the PIN pad, the start jingle on the splash screen, and the "copy finished" jingle after a purchase. Everything plays at 20% volume (`MASTER_VOLUME`). Background music starts after the splash screen: `public/music/login.mp3` on the sign-in screen and `public/music/shopping.mp3` everywhere else, fading between them. It loops quietly and pauses when the tab is hidden. The speaker button mutes all of it.

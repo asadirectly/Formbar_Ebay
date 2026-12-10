@@ -8,6 +8,7 @@ const { openDatabase } = require("./lib/db");
 const { FormbarClient } = require("./lib/formbar");
 const { Market } = require("./lib/market");
 const { createApiRouter } = require("./lib/routes");
+const { Uploads } = require("./lib/uploads");
 
 const port = Number(process.env.PORT) || 8000;
 const dbPath = process.env.DATABASE_PATH || "./data/fbay.db";
@@ -54,7 +55,10 @@ async function main() {
     const app = express();
     app.disable("x-powered-by");
     app.set("trust proxy", 1);
-    app.use(express.json({ limit: "64kb" }));
+    // Pictures arrive as base64 in JSON, so only the upload route accepts large bodies.
+    const smallJson = express.json({ limit: "64kb" });
+    const uploadJson = express.json({ limit: "5mb" });
+    app.use((req, res, next) => (req.path === "/api/uploads" ? uploadJson : smallJson)(req, res, next));
     app.use(
         session({
             name: "fbay.sid",
@@ -64,7 +68,17 @@ async function main() {
             cookie: { httpOnly: true, sameSite: "lax", maxAge: 1000 * 60 * 60 * 12 },
         })
     );
-    app.use("/api", createApiRouter({ market, formbar }));
+    const uploads = new Uploads({ db, dir: path.join(path.dirname(path.resolve(dbPath)), "uploads") });
+    app.use("/api", createApiRouter({ market, formbar, uploads }));
+    app.use(
+        "/uploads",
+        express.static(uploads.dir, {
+            maxAge: "30d",
+            immutable: true,
+            setHeaders: (res) => res.setHeader("X-Content-Type-Options", "nosniff"),
+        }),
+        (req, res) => res.status(404).end()
+    );
     app.use(express.static(path.join(__dirname, "public"), { extensions: ["html"] }));
     app.get("*", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
@@ -72,6 +86,7 @@ async function main() {
     setInterval(() => market.closeExpiredAuctions().catch((err) => console.error("[fbay] auction close failed", err)), 2000);
     setInterval(() => market.processPayouts().catch((err) => console.error("[fbay] payouts failed", err)), 5000);
     market.processPayouts();
+    setInterval(() => uploads.cleanUp(), 60 * 60 * 1000);
 
     app.listen(port, () => console.log(`[fbay] open http://localhost:${port}`));
 }

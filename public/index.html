@@ -9,26 +9,38 @@
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700;800&display=swap" rel="stylesheet" />
         <link rel="stylesheet" href="/css/fbay.css" />
+        <script>
+            // Apply the saved theme before the page draws, so dark mode never flashes white.
+            try {
+                var saved = JSON.parse(localStorage.getItem("fbay.settings") || "{}");
+                var theme = saved.theme || "light";
+                if (theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches)) {
+                    document.documentElement.dataset.theme = "dark";
+                }
+            } catch (e) {}
+        </script>
     </head>
     <body>
-        <div class="splash" id="splash">
+        <div class="splash" id="splash" role="status" aria-live="polite">
             <img src="/img/fbay-logo.svg" alt="fbay" />
-            <div class="press">Click anywhere to start</div>
-            <div class="warn">Fbay is the marketplace for your Formbar inventory. Buy, sell, auction and trade for digipogs.</div>
+            <div class="wii-spinner" aria-hidden="true"><i style="transform: rotate(0deg); animation-delay: -0.96s"></i><i style="transform: rotate(45deg); animation-delay: -0.84s"></i><i style="transform: rotate(90deg); animation-delay: -0.72s"></i><i style="transform: rotate(135deg); animation-delay: -0.60s"></i><i style="transform: rotate(180deg); animation-delay: -0.48s"></i><i style="transform: rotate(225deg); animation-delay: -0.36s"></i><i style="transform: rotate(270deg); animation-delay: -0.24s"></i><i style="transform: rotate(315deg); animation-delay: -0.12s"></i></div>
+            <div class="loading-text">Starting up...</div>
+            <div class="loading-row">
+                <div class="progress loading-bar"><div></div></div>
+                <span id="splash-percent" class="loading-percent">0%</span>
+            </div>
+            <div class="tip"><b>Tip:</b> <span id="splash-tip">Fbay is the marketplace for your Formbar inventory.</span></div>
         </div>
 
         <div id="app">
             <header class="topbar">
                 <h1 class="page-title" id="page-title"></h1>
-                <button class="icon-btn hidden" id="btn-messages" title="Messages" aria-label="Messages">
-                    <svg viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" /></svg>
-                    <span class="badge hidden" id="badge-messages"></span>
-                </button>
                 <button class="icon-btn hidden" id="btn-notifications" title="Notifications" aria-label="Notifications" data-sfx="none">
                     <svg viewBox="0 0 24 24"><path d="M12 22a2.5 2.5 0 0 0 2.5-2.5h-5A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5-6.7V3.5a2 2 0 0 0-4 0v.8A7 7 0 0 0 5 11v5l-2 2v1h18v-1z" /></svg>
                     <span class="badge hidden" id="badge-notifications"></span>
                 </button>
                 <button class="icon-btn sound-toggle" id="btn-sound" title="Sound on/off" aria-label="Sound on/off"></button>
+                <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings"></button>
                 <button class="icon-btn" id="btn-help" title="Help" aria-label="Help">?</button>
             </header>
             <div class="dotted"></div>

@@ -1,5 +1,5 @@
 // Shared UI helpers: escaping, formatting, item art, Wii-style dialogs, PIN pad, toasts.
-import { play, key } from "./sfx.js";
+import { play, phoneKey } from "./sfx.js";
 
 /**
  * Escape text for safe use inside HTML.
@@ -83,7 +83,6 @@ const ICONS = {
     swap: '<path d="M4 8h14"/><path d="M14 4l4 4-4 4"/><path d="M20 16H6"/><path d="M10 12l-4 4 4 4"/>',
     tag: '<path d="M3 12.2V3h9.2l8.8 8.8-9.2 9.2z"/><circle cx="7.6" cy="7.6" r="1.5"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-6.5 8-6.5s8 2.3 8 6.5"/>',
-    chat: '<path d="M4 4h16v12H9.5L4 20.5z"/><path d="M8 9h8M8 12.5h5"/>',
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M20.5 20.5l-5.3-5.3"/>',
     box: '<path d="M3 7.5l9-4 9 4v9l-9 4-9-4z"/><path d="M3 7.5l9 4 9-4"/><path d="M12 11.5v9"/>',
     inbox: '<path d="M3 13.5h5l1.6 2.8h4.8l1.6-2.8h5"/><path d="M5.5 4.5h13l2.5 9v6H3v-6z"/>',
@@ -93,6 +92,9 @@ const ICONS = {
     star: '<path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6-4.5-4.2 6.1-.8z"/>',
     starOutline: '<path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6-4.5-4.2 6.1-.8z"/>',
     back: '<path d="M21 6H8.5L3 12l5.5 6H21z"/><path d="M11 9.5l5 5M16 9.5l-5 5"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    picture: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 8"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 
 /**
@@ -129,12 +131,16 @@ export function art(item, opts = {}) {
 }
 
 /**
- * Round initials avatar.
+ * Round profile picture, or coloured initials when the user hasn't chosen one.
  * @param {string} name
- * @param {{small?: boolean}} [opts]
+ * @param {{small?: boolean, large?: boolean, url?: string|null}} [opts]
  * @returns {string}
  */
 export function avatar(name, opts = {}) {
+    const size = opts.small ? " sm" : opts.large ? " lg" : "";
+    if (opts.url && /^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/.test(opts.url)) {
+        return `<span class="avatar${size}"><img src="${esc(opts.url)}" alt="${esc(name)}"></span>`;
+    }
     const initials = String(name || "?")
         .split(/\s+/)
         .map((w) => w[0])
@@ -142,7 +148,7 @@ export function avatar(name, opts = {}) {
         .slice(0, 2)
         .toUpperCase();
     const hue = hash(name) % 360;
-    return `<span class="avatar${opts.small ? " sm" : ""}" style="background:hsl(${hue} 70% 55%)">${esc(initials)}</span>`;
+    return `<span class="avatar${size}" style="background:hsl(${hue} 70% 55%)">${esc(initials)}</span>`;
 }
 
 /**
@@ -268,7 +274,8 @@ export function pinPad(subtitle = "Enter your Formbar PIN to confirm.") {
     return dialog({
         title: "Enter PIN",
         body: `<p class="muted">${esc(subtitle)}</p>
-            <div class="pin-display">${"<span></span>".repeat(6)}</div>
+            <div class="pin-display">${"<span></span>".repeat(4)}${'<span class="optional"></span>'.repeat(2)}</div>
+            <p class="muted pin-hint">Formbar PINs are 4 to 6 digits.</p>
             <div class="keypad">${keys
                 .map((k) => `<button class="btn" data-k="${k}" data-sfx="none">${k === "back" ? icon("back", { size: 28 }) : k === "clear" ? "C" : k}</button>`)
                 .join("")}</div>`,
@@ -292,7 +299,7 @@ export function pinPad(subtitle = "Enter your Formbar PIN to confirm.") {
                     play("keyBack");
                 } else if (pin.length < 6) {
                     pin += k;
-                    key();
+                    phoneKey();
                 }
                 render();
             };
@@ -362,4 +369,58 @@ export function payloadText(payload, names = {}) {
     return Object.entries(payload || {})
         .map(([k, v]) => (k === "0" ? pogs(v) : `${fmt(v)}x ${names[k] || `Item #${k}`}`))
         .join(" + ");
+}
+
+/**
+ * Let the user choose a picture file, then shrink it in the browser before it is uploaded.
+ * Resolves with a JPEG data URL, or null if they cancelled.
+ * @param {{maxSize?: number, square?: boolean}} [opts] - Longest side in pixels; square crops to the middle.
+ * @returns {Promise<string|null>}
+ */
+export function pickImage({ maxSize = 1280, square = false } = {}) {
+    return new Promise((resolve, reject) => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/jpeg,image/png,image/webp,image/gif";
+        input.style.display = "none";
+        document.body.appendChild(input);
+        input.addEventListener("cancel", () => {
+            input.remove();
+            resolve(null);
+        });
+        input.addEventListener("change", async () => {
+            const file = input.files?.[0];
+            input.remove();
+            if (!file) return resolve(null);
+            if (!file.type.startsWith("image/")) return reject(new Error("Choose a picture file (JPEG, PNG, WebP or GIF)."));
+            if (file.size > 25 * 1024 * 1024) return reject(new Error("That picture is too big. Choose one under 25 MB."));
+            try {
+                const bitmap = await createImageBitmap(file);
+                let sx = 0;
+                let sy = 0;
+                let sw = bitmap.width;
+                let sh = bitmap.height;
+                if (square) {
+                    const side = Math.min(sw, sh);
+                    sx = (sw - side) / 2;
+                    sy = (sh - side) / 2;
+                    sw = sh = side;
+                }
+                const scale = Math.min(1, maxSize / Math.max(sw, sh));
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.round(sw * scale);
+                canvas.height = Math.round(sh * scale);
+                const ctx = canvas.getContext("2d");
+                // White behind transparent pictures, since JPEG has no transparency.
+                ctx.fillStyle = "#fff";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+                bitmap.close?.();
+                resolve(canvas.toDataURL("image/jpeg", 0.85));
+            } catch {
+                reject(new Error("That picture couldn't be opened. Try a different one."));
+            }
+        });
+        input.click();
+    });
 }

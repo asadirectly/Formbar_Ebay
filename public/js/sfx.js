@@ -1,5 +1,7 @@
 // Wii-style sound effects. Files live in /sounds (copied from the project's sound pack).
 
+import { getSettings } from "./settings.js";
+
 const SOUNDS = {
     start: { src: "/sounds/WII-START.wav", volume: 0.7 },
     welcome: { src: "/sounds/Welcome.wav", volume: 0.6 },
@@ -31,14 +33,22 @@ const KEY_SOUNDS = ["0000", "0005", "0007", "0008"].map((n) => ({ src: keyboardS
 const PHONE_SOUNDS = ["0017", "0018"].map(keyboardSample);
 
 // Every sound is scaled by this, so the whole set stays quiet and balanced.
-const MASTER_VOLUME = 0.2;
+// Settings volume 50 (the default) gives the original quiet level of 20%.
+const sfxMaster = () => (getSettings().sfx ? (0.4 * getSettings().sfxVolume) / 100 : 0);
 
-// Background shopping music: loops quietly under the sound effects once audio is allowed.
-const MUSIC_SRC = "/music/shopping.mp3";
-const MUSIC_VOLUME = 0.15;
-const MUSIC_DELAY_MS = 1500; // let the start jingle play first
-/** @type {HTMLAudioElement|null} */
-let music = null;
+// Background music: the login track on the sign-in screen, the listing track while selling an
+// item, and the shopping track everywhere else.
+// Each loops quietly under the sound effects once audio is allowed, and they fade into each other.
+const MUSIC_TRACKS = { login: "/music/login.mp3", shopping: "/music/shopping.mp3", listing: "/music/listing.mp3" };
+// Settings volume 50 (the default) gives a music volume of 0.15.
+const musicVolume = () => (0.3 * getSettings().musicVolume) / 100;
+const musicAllowed = () => !muted && unlocked && !document.hidden && getSettings().music;
+const MUSIC_DELAY_MS = 300;
+const MUSIC_FADE_MS = 700;
+/** @type {Record<string, HTMLAudioElement>} */
+const musicPlayers = {};
+/** @type {keyof MUSIC_TRACKS} */
+let currentTrack = "shopping";
 
 const cache = new Map();
 let muted = localStorage.getItem("fbay.muted") === "1";
@@ -84,7 +94,9 @@ export function play(name, opts = {}) {
  */
 function playSrc(src, volume) {
     const node = base(src).cloneNode();
-    node.volume = Math.max(0, Math.min(1, volume * MASTER_VOLUME));
+    const level = volume * sfxMaster();
+    if (level <= 0) return;
+    node.volume = Math.max(0, Math.min(1, level));
     node.play().catch(() => {});
 }
 
@@ -109,7 +121,24 @@ export function hover() {
     play("hover");
 }
 
-/** Browsers only allow audio after a user gesture; the splash screen click calls this. */
+/**
+ * Every sound effect file, so the loading screen can fetch them all up front.
+ * @returns {string[]}
+ */
+export function soundFiles() {
+    return [...new Set([...Object.values(SOUNDS).map((d) => d.src), ...KEY_SOUNDS.map((k) => k.src), ...PHONE_SOUNDS])];
+}
+
+/**
+ * The file for a music track.
+ * @param {keyof MUSIC_TRACKS} name
+ * @returns {string}
+ */
+export function musicFile(name) {
+    return MUSIC_TRACKS[name] || MUSIC_TRACKS.shopping;
+}
+
+/** Browsers only allow audio after a user gesture; the first click or key press calls this. */
 export function unlock() {
     if (unlocked) return;
     unlocked = true;
@@ -118,22 +147,83 @@ export function unlock() {
     setTimeout(startMusic, MUSIC_DELAY_MS);
 }
 
-/** Start (or resume) the looping shopping music, unless sound is off. */
-function startMusic() {
-    if (muted || !unlocked || document.hidden) return;
-    if (!music) {
-        music = new Audio(MUSIC_SRC);
-        music.loop = true;
-        music.preload = "auto";
-        music.volume = MUSIC_VOLUME;
+/**
+ * The audio element for a music track (created on first use).
+ * @param {keyof MUSIC_TRACKS} name
+ * @returns {HTMLAudioElement}
+ */
+function musicPlayer(name) {
+    if (!musicPlayers[name]) {
+        const audio = new Audio(MUSIC_TRACKS[name]);
+        audio.loop = true;
+        audio.preload = "auto";
+        audio.volume = musicVolume();
+        musicPlayers[name] = audio;
     }
-    music.play().catch(() => {});
+    return musicPlayers[name];
 }
 
-/** Pause the music (it resumes from the same spot). */
-function stopMusic() {
-    music?.pause();
+/**
+ * Smoothly change a track's volume. Uses a timer rather than animation frames so it also
+ * finishes in a background tab.
+ * @param {HTMLAudioElement} audio
+ * @param {number} to
+ * @param {() => void} [done]
+ */
+function fadeTo(audio, to, done) {
+    clearInterval(audio.fadeTimer);
+    const from = audio.volume;
+    const startedAt = performance.now();
+    audio.fadeTimer = setInterval(() => {
+        const k = Math.min(1, (performance.now() - startedAt) / MUSIC_FADE_MS);
+        audio.volume = from + (to - from) * k;
+        if (k >= 1) {
+            clearInterval(audio.fadeTimer);
+            done?.();
+        }
+    }, 30);
 }
+
+/** Start (or resume) the current music track, unless sound is off. */
+function startMusic() {
+    if (!musicAllowed()) return;
+    const audio = musicPlayer(currentTrack);
+    clearInterval(audio.fadeTimer);
+    audio.volume = musicVolume();
+    audio.play().catch(() => {});
+}
+
+/** Pause all music (each track resumes from the same spot). */
+function stopMusic() {
+    for (const audio of Object.values(musicPlayers)) {
+        clearInterval(audio.fadeTimer);
+        audio.pause();
+    }
+}
+
+/**
+ * Switch the background music, fading the old track out and the new one in.
+ * @param {keyof MUSIC_TRACKS} name - "login", "shopping" or "listing".
+ */
+export function setMusicTrack(name) {
+    if (!MUSIC_TRACKS[name] || name === currentTrack) return;
+    const previous = musicPlayers[currentTrack];
+    currentTrack = name;
+    if (previous && !previous.paused) {
+        fadeTo(previous, 0, () => {
+            previous.pause();
+            previous.volume = musicVolume();
+        });
+    }
+    if (!musicAllowed()) return;
+    const next = musicPlayer(name);
+    next.volume = 0;
+    next.play().catch(() => {});
+    fadeTo(next, musicVolume());
+}
+
+// Apply music changes from the Settings screen right away.
+window.addEventListener("fbay:settings", () => (musicAllowed() ? startMusic() : stopMusic()));
 
 // Pause the music while the tab is hidden, and pick it back up when the shopper returns.
 document.addEventListener("visibilitychange", () => (document.hidden ? stopMusic() : startMusic()));
