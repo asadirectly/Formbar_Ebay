@@ -66,6 +66,45 @@ test("wrong PIN leaves everything untouched", async () => {
     assert.equal(market.browse({}).total, 0);
 });
 
+test("new listings do not accept uploaded photos", async () => {
+    const { market, users } = await setup();
+    const listing = await market.createListing(users[2], {
+        type: "sale",
+        itemId: 4,
+        quantity: 1,
+        price: 10,
+        photos: ["/uploads/0123456789abcdef0123456789abcdef.jpg"],
+        pin: "1234",
+    });
+    assert.deepEqual(listing.photos, []);
+});
+
+test("discounts active sale listings from the regular price", async () => {
+    const { market, formbar, users } = await setup();
+    const listing = await market.createListing(users[2], { type: "sale", itemId: 4, quantity: 1, price: 450, pin: "1234" });
+    const firstDiscount = await market.setDiscount(users[2], listing.id, 10);
+    assert.equal(firstDiscount.originalPrice, 450);
+    assert.equal(firstDiscount.price, 405);
+    assert.equal(firstDiscount.discountPercent, 10);
+
+    const changedDiscount = await market.setDiscount(users[2], listing.id, 20);
+    assert.equal(changedDiscount.price, 360, "changing a discount recalculates from the regular price");
+    await market.buyNow(users[4], listing.id, "1234");
+    assert.equal(pogs(formbar, 4), 2400 - 360, "the buyer pays the discounted price");
+    assert.equal(market.db.prepare("SELECT amount FROM taxes WHERE listing_id = ?").get(listing.id).amount, 36);
+    await assert.rejects(market.setDiscount(users[2], listing.id, 0), /listing has ended/);
+});
+
+test("only the seller can discount active fixed-price listings", async () => {
+    const { market, users } = await setup();
+    const sale = await market.createListing(users[2], { type: "sale", itemId: 4, quantity: 1, price: 10, pin: "1234" });
+    await assert.rejects(market.setDiscount(users[4], sale.id, 10), /Only the seller/);
+    await assert.rejects(market.setDiscount(users[2], sale.id, 100), /Discount must be a whole number/);
+
+    const auction = await market.createListing(users[3], { type: "auction", itemId: 2, quantity: 1, startPrice: 10, durationMinutes: 5, pin: "1234" });
+    await assert.rejects(market.setDiscount(users[3], auction.id, 10), /fixed-price listings/);
+});
+
 test("auction: bids cost nothing until the winner pays", async () => {
     const { market, formbar, users } = await setup();
     const listing = await market.createListing(users[3], { type: "auction", itemId: 2, quantity: 1, startPrice: 100, minIncrement: 10, durationMinutes: 5, pin: "1234" });

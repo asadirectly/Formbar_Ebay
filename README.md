@@ -50,9 +50,9 @@ The tests drive the marketplace against a fake Formbar (`test/fake-formbar.js`, 
 | `lib/formbar.js` | Formbar RC API client (`/auth/login`, `/auth/refresh`, `/user`, `/exchanges`, `/user/:id/pin/verify`) |
 | `test/fake-formbar.js` | Fake Formbar used only by the tests |
 | `lib/routes.js` | JSON API and the live-update stream |
-| `lib/uploads.js` | Picture uploads for listing photos and profile pictures |
+| `lib/uploads.js` | Storage and cleanup for existing uploaded pictures |
 | `public/` | Wii Shop style single-page app, Fbay logo, sound effects |
 
 ### Sound effects
 
-The Wii sound pack lives in `public/sounds`. `public/js/sfx.js` maps it to the UI: hover and click blips, page flips, open and close for dialogs, keyboard clicks on the PIN pad, the start jingle on the splash screen, and the "copy finished" jingle after a purchase. Everything plays at 20% volume (`MASTER_VOLUME`). Background music starts after the splash screen: `public/music/login.mp3` on the sign-in screen and `public/music/shopping.mp3` everywhere else, fading between them. It loops quietly and pauses when the tab is hidden. The speaker button mutes all of it.
+The Wii sound pack lives in `public/sounds`. `public/js/sfx.js` maps it to the UI: hover and click blips, page flips, open and close for dialogs, keyboard clicks on the PIN pad, the start jingle on the splash screen, and the purchase-complete jingle. Everything plays at 20% volume (`MASTER_VOLUME`). Background music starts after the splash screen: `public/music/login.mp3` on the sign-in screen and `public/music/shopping.mp3` everywhere else, fading between them. It loops quietly and pauses when the tab is hidden. The speaker button mutes all of it.

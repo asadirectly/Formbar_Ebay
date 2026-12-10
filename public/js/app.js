@@ -1,7 +1,7 @@
 // Fbay single-page app. Hash routes, Wii Shop look, sounds from sfx.js.
 import * as sfx from "./sfx.js";
 import { getSettings, updateSettings } from "./settings.js";
-import { esc, fmt, pogs, timeLeft, ago, art, icon, avatar, feedbackBadge, toast, dialog, confirm, errorDialog, pinPad, progress, payloadText, pickImage } from "./ui.js";
+import { esc, fmt, pogs, timeLeft, ago, art, icon, avatar, feedbackBadge, toast, dialog, confirm, errorDialog, pinPad, progress, payloadText } from "./ui.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $("#view");
@@ -144,31 +144,9 @@ function cover(l) {
     return l.photos?.length ? { ...l.item, image: l.photos[0] } : l.item;
 }
 
-/**
- * Let the user choose a picture, shrink it, and upload it.
- * @param {{maxSize?: number, square?: boolean}} [opts]
- * @returns {Promise<string|null>} The uploaded picture's URL, or null if cancelled.
- */
-async function chooseAndUpload(opts) {
-    let image;
-    try {
-        image = await pickImage(opts);
-    } catch (err) {
-        await errorDialog(err.message, "Couldn't use that picture");
-        return null;
-    }
-    if (!image) return null;
-    const wait = progress("Uploading picture...", "This only takes a moment.");
-    try {
-        const { url } = await api("POST", "/uploads", { image });
-        await wait.finish();
-        sfx.play("select");
-        return url;
-    } catch (err) {
-        wait.close();
-        await errorDialog(err.message, "Couldn't upload that picture");
-        return null;
-    }
+function salePrice(l) {
+    if (!l.discountPercent) return `<b>${fmt(l.price)}</b> Digipogs`;
+    return `<s class="muted">${fmt(l.originalPrice)}</s> <b>${fmt(l.price)}</b> Digipogs <span class="type-chip sale">${l.discountPercent}% off</span>`;
 }
 
 /**
@@ -185,7 +163,7 @@ function listingCard(l) {
     else if (l.type === "trade") line2 += ` <span class="muted">Wants: ${esc(l.tradeWants)}</span>`;
 
     let price;
-    if (l.type === "sale") price = `<b>${fmt(l.price)}</b> Digipogs`;
+    if (l.type === "sale") price = salePrice(l);
     else if (l.type === "auction") price = `<b>${fmt(l.currentBid ?? l.startPrice)}</b> Digipogs`;
     else price = `<b>Open to trades</b>`;
     if (l.status !== "active" && l.finalPrice != null && l.winner) price = `Sold for <b>${fmt(l.finalPrice)}</b>`;
@@ -212,7 +190,7 @@ function listingCard(l) {
  * @returns {string}
  */
 function miniCard(l) {
-    const price = l.type === "trade" ? "Trade" : l.type === "auction" ? `${fmt(l.currentBid ?? l.startPrice)} · <span class="countdown" data-ends="${esc(l.endsAt)}">${timeLeft(l.endsAt)}</span>` : `${fmt(l.price)} Digipogs`;
+    const price = l.type === "trade" ? "Trade" : l.type === "auction" ? `${fmt(l.currentBid ?? l.startPrice)} · <span class="countdown" data-ends="${esc(l.endsAt)}">${timeLeft(l.endsAt)}</span>` : salePrice(l);
     return `<a class="card hoverable mini-card" href="#/listing/${l.id}">${art(cover(l), { qty: l.quantity })}<div class="t">${esc(l.title)}</div><div class="p">${price}</div></a>`;
 }
 
@@ -354,6 +332,7 @@ async function renderListing(id) {
         pricePanel = `<div class="panel"><h3>This listing has ended</h3><p style="font-size:18px">${outcome}</p></div>`;
     } else if (l.type === "sale") {
         pricePanel = `<div class="panel">
+            ${l.discountPercent ? `<p class="muted" style="margin:0"><s>Regular price: ${fmt(l.originalPrice)}</s> · ${l.discountPercent}% off</p>` : ""}
             <div class="big-price">${fmt(l.price)} <small>Digipogs</small></div>
             ${l.quantity > 1 ? `<p class="muted">For all ${l.quantity}.</p>` : ""}
             <div class="row" style="margin-top:14px">
@@ -393,6 +372,8 @@ async function renderListing(id) {
     const sellerTools =
         l.isSeller && active
             ? `<div class="panel"><h3>Your listing</h3><p class="muted">Your item is held safely by Fbay. Ending the listing sends it back to your inventory${l.type === "auction" ? " (only before the first bid)" : ""}.</p>
+               ${l.type === "sale" ? `<p>${l.discountPercent ? `Current discount: <b>${l.discountPercent}% off</b> (${fmt(l.price)} instead of ${fmt(l.originalPrice)}).` : "Add a percentage discount to help your listing sell."}</p>
+               <button class="btn" id="discount-btn">${l.discountPercent ? "Change Discount" : "Add Discount"}</button>` : ""}
                <button class="btn danger" id="cancel-btn" ${l.type === "auction" && l.bidCount > 0 ? "disabled" : ""}>End Listing</button></div>`
             : "";
 
@@ -489,6 +470,23 @@ async function renderListing(id) {
             if (!(await confirm("End this listing?", `<p>${esc(l.title)} will go back to your Formbar inventory and any offers will be returned.</p>`, "End Listing", "Keep It"))) return;
             await run(() => api("POST", `/listings/${l.id}/cancel`), "Listing ended. Your item is on its way back.");
         });
+    $("#discount-btn") &&
+        ($("#discount-btn").onclick = async () => {
+            let value = String(l.discountPercent);
+            const saved = await dialog({
+                title: "Set a discount",
+                left: true,
+                body: `<p>Regular price: <b>${fmt(l.originalPrice)} digipogs</b></p>
+                    <label>Percent off<input class="field" id="discount-percent" type="number" min="0" max="99" step="1" value="${l.discountPercent}" required></label>
+                    <p class="muted">Set to 0% to remove the discount. The discount is calculated from the regular price.</p>`,
+                actions: [{ label: "Cancel", value: false }, { label: "Save Discount", value: true, primary: true }],
+                onMount: (root) => root.querySelector("#discount-percent")?.addEventListener("input", (event) => (value = event.target.value)),
+            });
+            if (!saved) return;
+            const percent = Number(value);
+            if (!Number.isInteger(percent) || percent < 0 || percent > 99) return errorDialog("Enter a whole discount from 0% to 99%.");
+            await run(() => api("POST", `/listings/${l.id}/discount`, { percent }), percent ? "Discount updated." : "Discount removed.");
+        });
     view.querySelectorAll("[data-accept]").forEach(
         (b) =>
             (b.onclick = async () => {
@@ -535,6 +533,7 @@ async function buyFlow(l) {
         run: (pin) => api("POST", `/listings/${l.id}/buy`, { pin }),
         doneTitle: "Purchase complete!",
         doneText: `<b>${esc(l.title)}</b> is on its way to your Formbar inventory. Thank you for shopping on Fbay!`,
+        doneSound: "purchaseComplete",
     });
     if (result) renderListing(l.id);
 }
@@ -563,6 +562,7 @@ async function payFlow(l) {
         run: (pin) => api("POST", `/listings/${l.id}/pay`, { pin }),
         doneTitle: "Payment complete!",
         doneText: `<b>${esc(l.title)}</b> is on its way to your Formbar inventory. Thank you for shopping on Fbay!`,
+        doneSound: "purchaseComplete",
     });
     if (result) renderListing(l.id);
 }
@@ -769,36 +769,7 @@ async function renderSell() {
                 .join("")}</select></label>
             ${typeFields[s.type]}
             <label class="full">Description<textarea class="field" name="description" maxlength="2000" placeholder="Tell buyers about it"></textarea></label>
-            <div class="full"><div class="photos-label">Photos <span class="muted">(up to 4, optional; the first one is the cover)</span></div><div class="photo-strip" id="photo-strip"></div></div>
         </form>`;
-        s.photos ??= [];
-        const renderPhotoStrip = () => {
-            $("#photo-strip").innerHTML =
-                s.photos
-                    .map(
-                        (url, i) => `<div class="photo-slot"><img src="${esc(url)}" alt="Photo ${i + 1}">${i === 0 ? `<span class="cover-tag">Cover</span>` : ""}
-                        <button type="button" class="photo-remove" data-remove="${i}" aria-label="Remove photo ${i + 1}">${icon("close", { size: 16 })}</button></div>`
-                    )
-                    .join("") +
-                (s.photos.length < 4
-                    ? `<button type="button" class="btn photo-add" id="photo-add">${icon("picture", { size: 30 })}<span>Add photo</span></button>`
-                    : "");
-            $("#photo-add") &&
-                ($("#photo-add").onclick = async () => {
-                    const url = await chooseAndUpload({ maxSize: 1280 });
-                    if (url && s.photos.length < 4) s.photos.push(url);
-                    renderPhotoStrip();
-                });
-            view.querySelectorAll("[data-remove]").forEach(
-                (b) =>
-                    (b.onclick = () => {
-                        s.photos.splice(Number(b.dataset.remove), 1);
-                        sfx.play("close");
-                        renderPhotoStrip();
-                    })
-            );
-        };
-        renderPhotoStrip();
         $("#sell-next").onclick = async () => {
             const f = Object.fromEntries(new FormData($("#sell-form")));
             const input = { ...f, type: s.type, itemId: it.id, acceptOffers: Boolean(f.acceptOffers) };
@@ -811,11 +782,11 @@ async function renderSell() {
                       : `for trade (wants: <b>${esc(f.tradeWants)}</b>)`;
             const result = await secureAction({
                 confirmTitle: "List this item?",
-                confirmBody: `${art(s.photos.length ? { ...it, image: s.photos[0] } : it, { qty: Number(f.quantity) })}<p>List <b>${esc(title)}</b> ${terms}?</p>
+                confirmBody: `${art(it, { qty: Number(f.quantity) })}<p>List <b>${esc(title)}</b> ${terms}?</p>
                     <p class="muted">The item moves from your Formbar inventory to Fbay, which holds it until it sells. End the listing any time${s.type === "auction" ? " before the first bid" : ""} to get it back.</p>`,
                 pinText: "Send your item to Fbay.",
                 waitTitle: "Sending your item to Fbay...",
-                run: (pin) => api("POST", "/listings", { ...input, photos: s.photos, pin }),
+                run: (pin) => api("POST", "/listings", { ...input, pin }),
                 doneTitle: "Your item is listed!",
                 doneText: `<b>${esc(title)}</b> is now on Fbay.`,
             });
@@ -975,14 +946,6 @@ async function renderSettings() {
         ${
             state.user
                 ? `<div class="panel"><h3>Account</h3>
-                    <div class="setting-row">
-                        <div class="row">${avatar(state.user.displayName, { large: true, url: state.user.avatar })}
-                            <div><b>Profile picture</b><div class="muted">Shown next to your name on your listings and offers.</div></div></div>
-                        <div class="row">
-                            <button class="btn" id="avatar-choose">${icon("picture", { size: 22 })} Choose picture</button>
-                            ${state.user.avatar ? `<button class="btn danger" id="avatar-remove">Remove</button>` : ""}
-                        </div>
-                    </div>
                     <div class="setting-row"><div>Signed in as <b>${esc(state.user.displayName)}</b></div><button class="btn danger" id="settings-signout">Sign Out</button></div>
                 </div>`
                 : ""
@@ -1004,22 +967,6 @@ async function renderSettings() {
     $("#set-sfx-volume").oninput = (e) => updateSettings({ sfxVolume: Number(e.target.value) });
     $("#set-sfx-volume").onchange = () => sfx.play("select");
     $("#settings-signout") && ($("#settings-signout").onclick = signOut);
-    const saveAvatar = async (url) => {
-        try {
-            await api("POST", "/me/avatar", { url });
-            state.user.avatar = url;
-            toast("Profile picture", url ? "Your new picture is saved." : "Your picture was removed.", { sound: false });
-            renderSettings();
-        } catch (err) {
-            errorDialog(err.message);
-        }
-    };
-    $("#avatar-choose") &&
-        ($("#avatar-choose").onclick = async () => {
-            const url = await chooseAndUpload({ maxSize: 256, square: true });
-            if (url) saveAvatar(url);
-        });
-    $("#avatar-remove") && ($("#avatar-remove").onclick = () => saveAvatar(null));
 }
 
 async function renderLogin(params) {
@@ -1195,6 +1142,7 @@ $("#btn-help").onclick = () =>
             <li><b>Trades</b>: offer items from your inventory (and digipogs if you like).</li>
             <li><b>Escrow keeps everyone honest.</b> Listed items (and items offered in trades) are held by Fbay. When a deal finishes, Fbay delivers them to your Formbar inventory. If a listing ends or an offer is declined, the items come back automatically.</li>
             <li><b>Digipogs are only paid once, when a deal is made.</b> Bids and offers cost nothing until you win or the seller accepts. Winners have ${state.config.paymentHours} hours to pay.</li>
+            <li>Sellers can add percentage-off discounts to active fixed-price listings. Discounts are based on the regular price and stay until changed or the listing sells.</li>
             <li>Every purchase includes a <b>${state.config.taxPercent}% Fbay sales tax</b> paid to account #${state.config.taxUserId}. Formbar also takes its own ${state.config.formbarTransferTaxPercent}% on every digipog transfer.</li>
             <li>Every payment needs your <b>Formbar PIN</b>. It goes straight to Formbar and is never saved.</li>
             <li>Check <b>My Fbay → Deliveries</b> to see everything Fbay has sent you.</li>

@@ -15,6 +15,7 @@ const SOUNDS = {
     errorPopup: { src: "/sounds/Error_With_Message_Popup.wav", volume: 0.45 },
     notify: { src: "/sounds/Notification.wav", volume: 0.4 },
     success: { src: "/sounds/COPY-FINISH.wav", volume: 0.65 },
+    purchaseComplete: { src: "/sounds/SE_DOWNLOAD_COMPLETE.wav", volume: 0.65 },
     page: { src: "/sounds/Page_Flip2.wav", volume: 0.55 },
     pageShort: { src: "/sounds/Page_flip_short.wav", volume: 0.55 },
     reverb: { src: "/sounds/Reverberate_Sound.wav", volume: 0.5 },

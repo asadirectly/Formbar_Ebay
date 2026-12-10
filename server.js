@@ -55,10 +55,7 @@ async function main() {
     const app = express();
     app.disable("x-powered-by");
     app.set("trust proxy", 1);
-    // Pictures arrive as base64 in JSON, so only the upload route accepts large bodies.
-    const smallJson = express.json({ limit: "64kb" });
-    const uploadJson = express.json({ limit: "5mb" });
-    app.use((req, res, next) => (req.path === "/api/uploads" ? uploadJson : smallJson)(req, res, next));
+    app.use(express.json({ limit: "64kb" }));
     app.use(
         session({
             name: "fbay.sid",
@@ -69,7 +66,7 @@ async function main() {
         })
     );
     const uploads = new Uploads({ db, dir: path.join(path.dirname(path.resolve(dbPath)), "uploads") });
-    app.use("/api", createApiRouter({ market, formbar, uploads }));
+    app.use("/api", createApiRouter({ market, formbar }));
     app.use(
         "/uploads",
         express.static(uploads.dir, {
